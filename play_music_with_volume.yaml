@@ -1,0 +1,168 @@
+blueprint:
+  name: Play Music at Defined Volume and Restore Volume
+  description: >
+    Plays one required and up to five optional song at a define volume,
+    waits until playback finishes, then restores the original volume.
+  domain: automation
+
+  input:
+    automation_trigger:
+      name: Trigger
+      description: When should the music play?
+      selector:
+        trigger: {}
+
+    target_player:
+      name: Media Player
+      description: Media player to play the songs
+      selector:
+        entity:
+          domain: media_player
+
+    low_volume:
+      name: Playback Volume
+      description: Volume level to use while music is playing
+      default: 0.35
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.05
+
+    playlist_media:
+      name: Playlist (optional)
+      description: Select a playlist OR leave empty to use songs below
+      default: {}
+      selector:
+        media: {}          
+
+    media_1:
+      name: Song 1 (required)
+      selector:
+        media: {}
+
+    media_2:
+      name: Song 2 (optional)
+      default: {}
+      selector:
+        media: {}
+
+    media_3:
+      name: Song 3 (optional)
+      default: {}
+      selector:
+        media: {}
+
+    media_4:
+      name: Song 4 (optional)
+      default: {}
+      selector:
+        media: {}
+
+    media_5:
+      name: Song 5 (optional)
+      default: {}
+      selector:
+        media: {}                        
+                
+        
+mode: single
+
+trigger: !input automation_trigger
+
+action:
+  - variables:
+      player: !input target_player
+      original_volume: "{{ state_attr(player, 'volume_level') | float(0.6) }}"
+      playlist_input: !input playlist_media      
+      m1: !input media_1
+      m2: !input media_2
+      m3: !input media_3
+      m4: !input media_4
+      m5: !input media_5
+
+      
+  # Build playlist (media_2 and above are optional)
+  - variables:
+      play_mode: >-
+        {% if playlist_input.media_content_id | default(false) %}
+          playlist
+        {% else %}
+          songs
+        {% endif %}
+        
+      playlist: >-
+        {{
+          [m1, m2, m3, m4, m5]
+          | selectattr('media_content_id', 'defined')
+          | list
+        }}
+
+  - service: logbook.log
+    data:
+      name: "Music Blueprint Debug"
+      message: >
+        Player={{ player }},
+        Volume={{ original_volume }},
+        PlayMode={{ play_mode }},
+        Media1={{ m1 }},
+        Media2={{ m2 }},
+        Media3={{ m3 }},
+        Media4={{ m4 }},
+        Media5={{ m5 }},
+        Playlist={{ playlist }}
+        PlaylistInput={{playlist_input}}
+        
+  # Set low volume
+  - service: media_player.volume_set
+    target:
+      entity_id: "{{ player }}"
+    data:
+      volume_level: !input low_volume
+
+  # Play a playlist
+  - choose:
+      - conditions: "{{ play_mode == 'playlist' }}"
+        sequence:
+          - service: media_player.play_media
+            target:
+              entity_id: "{{ player }}"
+            data:
+              media_content_id: "{{ playlist_input.media_content_id }}"
+              media_content_type: "{{ playlist_input.media_content_type }}"
+
+          - wait_template: "{{ is_state(player, 'playing') }}"
+            timeout: "00:00:30"
+            continue_on_timeout: true
+
+          - wait_template: "{{ is_state(player, 'idle') }}"
+            timeout: "02:00:00"
+            continue_on_timeout: true
+
+    # Otherwise play individual songs
+    default:
+      - repeat:
+          for_each: "{{ playlist }}"
+          sequence:
+            - service: media_player.play_media
+              target:
+                entity_id: "{{ player }}"
+              data:
+                media_content_id: "{{ repeat.item.media_content_id }}"
+                media_content_type: "{{ repeat.item.media_content_type }}"
+
+            - wait_template: "{{ is_state(player, 'playing') }}"
+              timeout: "00:00:30"
+              continue_on_timeout: true
+
+            - wait_template: "{{ is_state(player, 'idle') }}"
+              timeout: "01:30:00"
+              continue_on_timeout: true
+
+  # Restore original volume
+  - service: media_player.volume_set
+    target:
+      entity_id: "{{ player }}"
+    data:
+      volume_level: "{{ original_volume }}"
+
