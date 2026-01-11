@@ -1,8 +1,9 @@
 blueprint:
-  name: Play Music at Defined Volume and Restore Volume
+  name: Play Music at Defined Volume on Multiple Players and Restore Volume
   description: >
-    Plays one required and up to five optional song at a define volume,
-    waits until playback finishes, then restores the original volume.
+    Plays one required and up to five optional songs at a defined volume across
+    up to 4 optional media players, waits until playback finishes, then restores 
+    the original volume for all players.
   domain: automation
 
   input:
@@ -12,9 +13,34 @@ blueprint:
       selector:
         trigger: {}
 
-    target_player:
-      name: Media Player
-      description: Media player to play the songs
+    target_player_1:
+      name: Media Player 1
+      description: First media player (optional)
+      default: ""
+      selector:
+        entity:
+          domain: media_player
+
+    target_player_2:
+      name: Media Player 2
+      description: Second media player (optional)
+      default: ""
+      selector:
+        entity:
+          domain: media_player
+
+    target_player_3:
+      name: Media Player 3
+      description: Third media player (optional)
+      default: ""
+      selector:
+        entity:
+          domain: media_player
+
+    target_player_4:
+      name: Media Player 4
+      description: Fourth media player (optional)
+      default: ""
       selector:
         entity:
           domain: media_player
@@ -72,8 +98,25 @@ trigger: !input automation_trigger
 
 action:
   - variables:
-      player: !input target_player
-      original_volume: "{{ state_attr(player, 'volume_level') | float(0.6) }}"
+      player_1: !input target_player_1
+      player_2: !input target_player_2
+      player_3: !input target_player_3
+      player_4: !input target_player_4
+      
+      # Build list of active players (filter out empty strings)
+      active_players: >-
+        {{
+          [player_1, player_2, player_3, player_4]
+          | reject('equalto', '')
+          | list
+        }}
+      
+      # Capture original volumes for all active players
+      original_volume_1: "{{ state_attr(player_1, 'volume_level') | float(0.6) if player_1 else none }}"
+      original_volume_2: "{{ state_attr(player_2, 'volume_level') | float(0.6) if player_2 else none }}"
+      original_volume_3: "{{ state_attr(player_3, 'volume_level') | float(0.6) if player_3 else none }}"
+      original_volume_4: "{{ state_attr(player_4, 'volume_level') | float(0.6) if player_4 else none }}"
+      
       playlist_input: !input playlist_media      
       m1: !input media_1
       m2: !input media_2
@@ -98,44 +141,67 @@ action:
           | list
         }}
 
-  - service: logbook.log
-    data:
-      name: "Music Blueprint Debug"
-      message: >
-        Player={{ player }},
-        Volume={{ original_volume }},
-        PlayMode={{ play_mode }},
-        Media1={{ m1 }},
-        Media2={{ m2 }},
-        Media3={{ m3 }},
-        Media4={{ m4 }},
-        Media5={{ m5 }},
-        Playlist={{ playlist }}
-        PlaylistInput={{playlist_input}}
+  # Validate at least one player is selected
+  - if: "{{ active_players | length == 0 }}"
+    then:
+      - service: logbook.log
+        data:
+          name: "Music Blueprint Error"
+          message: "ERROR: No media players selected. Please select at least one player."
+      - stop: "No media players configured"
+    else:
+      - service: logbook.log
+        data:
+          name: "Music Blueprint Debug"
+          message: >
+            Active Players={{ active_players | length }},
+            Volume={{ original_volume_1 }},
+            PlayMode={{ play_mode }},
+            Playlist={{ playlist | length }} songs
         
-  # Set low volume
-  - service: media_player.volume_set
-    target:
-      entity_id: "{{ player }}"
-    data:
-      volume_level: !input low_volume
+  # Set low volume on all active players
+  - repeat:
+      for_each: "{{ active_players }}"
+      sequence:
+        - service: media_player.volume_set
+          target:
+            entity_id: "{{ repeat.item }}"
+          data:
+            volume_level: !input low_volume
 
   # Play a playlist
   - choose:
       - conditions: "{{ play_mode == 'playlist' }}"
         sequence:
+          # Play playlist on first player
           - service: media_player.play_media
             target:
-              entity_id: "{{ player }}"
+              entity_id: "{{ active_players[0] }}"
             data:
               media_content_id: "{{ playlist_input.media_content_id }}"
               media_content_type: "{{ playlist_input.media_content_type }}"
 
-          - wait_template: "{{ is_state(player, 'playing') }}"
+          # If there are additional players, queue/play the same content
+          # Commenting as I just want to play at the first in my own case (Group Home)
+          #- if: "{{ active_players | length > 1 }}"
+          #  then:
+          #    - repeat:
+          #        for_each: "{{ active_players[1:] }}"
+          #        sequence:
+          #          - service: media_player.play_media
+          #            target:
+          #              entity_id: "{{ repeat.item }}"
+          #            data:
+          #              media_content_id: "{{ playlist_input.media_content_id }}"
+          #              media_content_type: "{{ playlist_input.media_content_type }}"
+
+          # Wait for first player to start playing
+          - wait_template: "{{ is_state(active_players[0], 'playing') }}"
             timeout: "00:00:30"
             continue_on_timeout: true
 
-          - wait_template: "{{ is_state(player, 'idle') }}"
+          # Wait for playback to finish
+          - wait_template: "{{ is_state(active_players[0], 'idle') }}"
             timeout: "02:00:00"
             continue_on_timeout: true
 
@@ -144,25 +210,65 @@ action:
       - repeat:
           for_each: "{{ playlist }}"
           sequence:
+            # Play song on first player
             - service: media_player.play_media
               target:
-                entity_id: "{{ player }}"
+                entity_id: "{{ active_players[0] }}"
               data:
                 media_content_id: "{{ repeat.item.media_content_id }}"
                 media_content_type: "{{ repeat.item.media_content_type }}"
 
-            - wait_template: "{{ is_state(player, 'playing') }}"
+            # Play same song on additional players
+            # Commenting as I just want to play at the first in my own case (Group Home)
+            # - if: "{{ active_players | length > 1 }}"
+            #  then:
+            #    - repeat:
+            #        for_each: "{{ active_players[1:] }}"
+            #        sequence:
+            #          - service: media_player.play_media
+            #            target:
+            #              entity_id: "{{ repeat.item }}"
+            #            data:
+            #              media_content_id: "{{ repeat.item.media_content_id }}"
+            #              media_content_type: "{{ repeat.item.media_content_type }}"
+
+            - wait_template: "{{ is_state(active_players[0], 'playing') }}"
               timeout: "00:00:30"
               continue_on_timeout: true
 
-            - wait_template: "{{ is_state(player, 'idle') }}"
+            - wait_template: "{{ is_state(active_players[0], 'idle') }}"
               timeout: "01:30:00"
               continue_on_timeout: true
 
-  # Restore original volume
-  - service: media_player.volume_set
-    target:
-      entity_id: "{{ player }}"
-    data:
-      volume_level: "{{ original_volume }}"
+  # Restore original volume for all active players
+  - if: "{{ player_1 != '' }}"
+    then:
+      - service: media_player.volume_set
+        target:
+          entity_id: "{{ player_1 }}"
+        data:
+          volume_level: "{{ original_volume_1 }}"
 
+  - if: "{{ player_2 != '' }}"
+    then:
+      - service: media_player.volume_set
+        target:
+          entity_id: "{{ player_2 }}"
+        data:
+          volume_level: "{{ original_volume_2 }}"
+
+  - if: "{{ player_3 != '' }}"
+    then:
+      - service: media_player.volume_set
+        target:
+          entity_id: "{{ player_3 }}"
+        data:
+          volume_level: "{{ original_volume_3 }}"
+
+  - if: "{{ player_4 != '' }}"
+    then:
+      - service: media_player.volume_set
+        target:
+          entity_id: "{{ player_4 }}"
+        data:
+          volume_level: "{{ original_volume_4 }}"
