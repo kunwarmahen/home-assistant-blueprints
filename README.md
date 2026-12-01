@@ -1,150 +1,97 @@
-# 🎵 Play Music at Defined Volume (Home Assistant Blueprint)
+# Home Assistant Blueprints
 
-This Home Assistant blueprint allows you to play music at a **controlled volume**, wait until playback finishes, and then **restore the original volume automatically**.
+## 🎵 Play Music at a Set Volume and Restore It
 
-It supports:
+[![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkunwarmahen%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fkunwarmahen%2Fplay_music_with_volume.yaml)
 
-* Playing a **playlist**, or
-* Playing **1–5 individual songs sequentially**
+Plays a playlist or a list of songs, in the order you arrange them, at a set volume, then puts every speaker back to the volume it had before. It was built for daily devotional music on Google Home speakers, so it **replaces whatever is already playing**.
 
-All logic is reusable across multiple automations.
+### Features
 
----
+- 🔊 **Group or individual speakers.** Play on a speaker group (e.g. a Google Home group) so the speakers stay in sync, or send the music to individual speakers.
+- 🎚️ **Per-speaker volume.** Each speaker is set to the playback volume and restored to its *own* original volume afterwards, including the speakers inside a group.
+- 🎶 **Playlist or songs.** Pick a playlist, or build a song list as long as you like. Drag songs into the order you want, or shuffle them.
+- 🌅 **Fade in**, and a **maximum playback time** with an optional **fade out**.
+- 📋 **Queue mode.** On players that support queueing (Music Assistant, Sonos, ...), all songs are queued at once for gapless playback. Other players, including Google Cast, play them one after another.
+- 🛟 **Restart-safe.** With the optional backup helper, volumes are restored even if Home Assistant restarts mid playback.
+- 🔔 **Tells you when a song won't play.** If a file was moved or deleted, it's skipped and you get a Home Assistant notification naming the song.
+- 🐞 **Debug logging** to the logbook, when you want it.
 
-## ✨ Features
+### Installation
 
-* 🔊 Plays music at a **defined volume**
-* 🔁 Restores the **original volume after playback**
-* 🎶 Supports:
+**One click:** use the **Import blueprint** button above.
 
-  * Playlists
-  * Up to 5 individual songs
-* ⏱️ Waits for music to actually finish
-* 🔧 Fully reusable via blueprint
-* 🧩 Works with any Home Assistant media player
+**Manual:** copy [`blueprints/automation/kunwarmahen/play_music_with_volume.yaml`](blueprints/automation/kunwarmahen/play_music_with_volume.yaml) to `config/blueprints/automation/kunwarmahen/` and reload automations.
 
----
+Then go to **Settings → Automations & scenes → Blueprints** and create an automation from it.
 
-## 📦 Files
+Requires Home Assistant **2025.8** or newer.
 
-* `play_music_defined_volume.yaml` – Blueprint file
-* `README.md` – This documentation
+### Configuration
 
----
+| Section | Input | What it does |
+|---|---|---|
+| When | Trigger | When the music plays (time, button, sensor, any trigger). |
+| Speakers | Play on | **Speaker group** or **Individual speakers**. |
+| | Speaker group | The group entity to play on (group mode only). |
+| | Speakers | The individual speakers whose volume is set and restored. In group mode, list the group's member speakers here. Google groups don't tell Home Assistant who their members are. Leave it empty to use the group's own volume. |
+| | Playback volume | Volume while playing (default 0.35). |
+| | Fallback restore volume | Last resort, if a speaker's real volume can't be read even after waking it. Default 0.6. |
+| Music | Playlist | Optional. If set, the songs are ignored. |
+| | Songs | Played top to bottom when no playlist is set. **Add** picks a song, the **drag handle** reorders, the pencil changes and the bin removes. |
+| | Shuffle | Random song order; for playlists, turns on player shuffle where supported. |
+| Playback options | Fade-in time | Seconds to raise the volume from 0. 0 = off. |
+| | Maximum playback time | Stop after this many minutes (default 120). |
+| | Fade-out time | Seconds to lower the volume when the time limit stops the music. |
+| | Queue all songs at once | Gapless playback on players that support queueing (default on). |
+| | Play as announcement | For players that support announcements (pause, play, resume). |
+| Advanced | Volume backup helper | An `input_text` helper (**set max length to 255**) for restart-safe restore. |
+| | Notify when a song won't play | Shows a notification when a song doesn't start (default on). |
+| | Debug logging | Writes each run's details to the logbook. |
 
-## 🚀 Installation
+#### Recommended Google Home setup
 
-1. Copy the blueprint YAML file to:
+- **Play on:** Speaker group → your Google Home group (e.g. `media_player.home_group`)
+- **Speakers:** every speaker in that group
+- **Volume backup helper:** create one under **Settings → Devices & services → Helpers → Text**, with maximum length 255.
 
-```
-config/blueprints/automation/
-```
+#### Adding a song at the top
 
-2. Restart Home Assistant **or** reload blueprints.
+Say the list is *Song A, Song B* and you want *Evening prayer* to play first:
 
-3. Go to:
+1. Open the automation and click **Add** under **Songs**.
+2. Pick *evening_prayer.mp3*. It's added at the bottom.
+3. Drag it by its handle to the top: *Evening prayer, Song A, Song B*.
+4. Save.
 
-```
-Settings → Automations → Blueprints
-```
+### How it works
 
-4. Create a new automation using this blueprint.
+1. Wakes any speaker that is "off" (Google speakers hide their volume while off), records each speaker's real volume, and saves it to the backup helper if you set one. Unavailable speakers are skipped.
+2. Sets each speaker to the playback volume, or to 0 when fading in.
+3. Plays the playlist or songs, replacing anything already playing.
+4. Treats playback as finished when the player has stopped playing for 10 seconds, so short gaps between tracks don't count. Stops early when the maximum playback time is reached, with an optional fade-out.
+5. Restores every speaker's original volume, switches speakers that were off back off, and clears the backup helper.
 
----
+If Home Assistant restarts mid playback, the automation also runs on startup. It waits a minute for the speakers to come back, restores the saved volumes, and clears the helper.
 
-## ⚙️ Configuration Options
+### Notes and limitations
 
-When creating an automation, you can configure:
+- **Pausing counts as finished.** A pause longer than 10 seconds ends the run and restores the volumes.
+- A second trigger while music is playing is ignored (mode `single`). Don't change this to `restart` or `queued`: the new run would record the lowered volume as the "original".
+- In **individual** mode each speaker plays separately, so they aren't perfectly in sync. Use a group for that.
+- Google Cast doesn't support queueing, player shuffle or announcements. The blueprint detects this and falls back automatically. Songs are still shuffled by the blueprint itself.
+- Upgrading from 1.x: the inputs changed, so set up your automation again. See the [CHANGELOG](CHANGELOG.md).
 
-### Trigger
+### Debugging
 
-Choose **when** the music should play:
+Turn on **Debug logging** and check **Settings → Logbook**, or open the automation's **Traces**.
 
-* Time
-* Button
-* Sensor
-* Any Home Assistant trigger
+### Use cases
 
-### Media Player
+- Daily devotional or prayer music
+- Morning ambient or meditation tracks
+- Scheduled playlists at a controlled volume
 
-Select the target media player.
+### License
 
-### Playback Volume
-
-Volume level to use during playback (0.0 – 1.0).
-
-### Playlist (Optional)
-
-Select a playlist to play.
-
-* If selected → individual songs are ignored.
-* If empty → songs below are used.
-
-### Songs (Optional)
-
-Select up to **five songs**:
-
-* Song 1 is required if no playlist is selected.
-* Songs play sequentially.
-
----
-
-## 🧠 How It Works
-
-1. Captures the current volume of the media player
-2. Sets the playback volume
-3. Plays either:
-
-   * A playlist, or
-   * Selected songs one after another
-4. Waits until playback finishes
-5. Restores the original volume
-
----
-
-## 🛠 Debugging
-
-The blueprint includes optional logging via `logbook.log`.
-You can enable or remove debug logs as needed.
-
-Logs appear under:
-
-```
-Settings → Logs → Logbook
-```
-
----
-
-## ⚠️ Notes & Limitations
-
-* Media selectors must be filled once created (Home Assistant UI limitation)
-* Some media players may report states differently (`idle`, `paused`)
-* Timeouts are included to prevent automations from getting stuck
-
----
-
-## 📌 Use Cases
-
-* Daily devotional or prayer music
-* Morning ambient or meditation tracks
-* Scheduled playlists at controlled volume
-* Special event or reminder sounds
-
----
-
-## 🧩 Customization Ideas
-
-* Add fade-in / fade-out
-* Shuffle playlists
-* Quiet-hours logic
-* Convert to a script for unlimited tracks
-
----
-
-## 🤝 Contributions
-
-Feel free to adapt, improve, or extend this blueprint for your setup.
-
----
-
-**Enjoy controlled, respectful music playback in Home Assistant 🎶**
+[MIT](LICENSE). Contributions welcome.

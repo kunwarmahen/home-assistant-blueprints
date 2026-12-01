@@ -1,0 +1,610 @@
+blueprint:
+  name: Play Music at a Set Volume and Restore It
+  description: >-
+    Plays a playlist or a list of songs (in the order you arrange them) at a
+    set volume, on a speaker group
+    (for example a Google Home / Cast group) or on individual speakers. Each
+    speaker's volume is set separately, and every speaker goes back to its
+    original volume when playback ends. Playback replaces whatever the speakers
+    are already playing. Optional: fade in/out, shuffle, a maximum playback
+    time, and a helper that keeps the original volumes safe across a Home
+    Assistant restart.
+  domain: automation
+  author: kunwarmahen
+  source_url: https://github.com/kunwarmahen/home-assistant-blueprints/blob/main/blueprints/automation/kunwarmahen/play_music_with_volume.yaml
+  homeassistant:
+    min_version: 2025.8.0
+
+  input:
+    when_section:
+      name: When
+      icon: mdi:clock-outline
+      input:
+        automation_trigger:
+          name: Trigger
+          description: When should the music play?
+          selector:
+            trigger: {}
+
+    speakers_section:
+      name: Speakers
+      icon: mdi:speaker-multiple
+      input:
+        playback_mode:
+          name: Play on
+          description: >-
+            "Speaker group" plays on one group entity (e.g. a Google Home
+            group), so the speakers stay in sync. "Individual speakers" sends
+            the music to each speaker below separately (not synced).
+          default: group
+          selector:
+            select:
+              mode: list
+              options:
+                - label: Speaker group
+                  value: group
+                - label: Individual speakers
+                  value: individual
+
+        group_player:
+          name: Speaker group
+          description: The group to play on. Only used when "Play on" is "Speaker group".
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: media_player
+
+        speakers:
+          name: Speakers
+          description: >-
+            The individual speakers. Each one is set to the playback volume and
+            put back to its own original volume afterwards. In group mode,
+            list the speakers that belong to the group here (Google groups
+            don't tell Home Assistant who their members are). If you leave this
+            empty in group mode, the group's own volume is used instead.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: media_player
+
+        low_volume:
+          name: Playback volume
+          description: Volume for each speaker while the music plays.
+          default: 0.35
+          selector:
+            number:
+              min: 0
+              max: 1
+              step: 0.05
+
+        fallback_volume:
+          name: Fallback restore volume
+          description: >-
+            Volume to restore when a speaker's real volume can't be read at the
+            start. Speakers that are "off" are woken briefly to read it, so
+            this is only a last resort.
+          default: 0.6
+          selector:
+            number:
+              min: 0
+              max: 1
+              step: 0.05
+
+    music_section:
+      name: Music
+      icon: mdi:music
+      input:
+        playlist_media:
+          name: Playlist (optional)
+          description: Pick a playlist, OR leave this empty and use the songs below.
+          default: {}
+          selector:
+            media: {}
+
+        songs:
+          name: Songs
+          description: >-
+            Played top to bottom when no playlist is set. "Add" picks a song;
+            drag the handle to change the order; the pencil changes a song and
+            the bin removes it. No limit on the number of songs.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: media
+              fields:
+                media:
+                  label: Song
+                  required: true
+                  selector:
+                    media: {}
+
+        shuffle:
+          name: Shuffle
+          description: >-
+            Songs: played in random order. Playlist: shuffle is turned on for
+            players that support it (Google Cast doesn't).
+          default: false
+          selector:
+            boolean: {}
+
+    playback_section:
+      name: Playback options
+      icon: mdi:tune
+      collapsed: true
+      input:
+        fade_in_seconds:
+          name: Fade-in time
+          description: Raise the volume gradually from 0 over this many seconds. 0 = off.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 60
+              unit_of_measurement: s
+
+        max_duration_minutes:
+          name: Maximum playback time
+          description: Stop the music after this long, even if it hasn't finished.
+          default: 120
+          selector:
+            number:
+              min: 5
+              max: 480
+              step: 5
+              unit_of_measurement: min
+
+        fade_out_seconds:
+          name: Fade-out time
+          description: >-
+            When the maximum playback time stops the music, lower the volume
+            gradually over this many seconds first. 0 = stop straight away.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 60
+              unit_of_measurement: s
+
+        use_queue:
+          name: Queue all songs at once
+          description: >-
+            On players that support queueing (Music Assistant, Sonos, ...), add
+            all songs to the queue in one go for gapless playback. Players
+            without queueing (including Google Cast) automatically play the
+            songs one after another instead.
+          default: true
+          selector:
+            boolean: {}
+
+        use_announce:
+          name: Play as announcement
+          description: >-
+            Ask the player to treat the music as an announcement: it pauses
+            what's playing and resumes it afterwards. Only some players support
+            this (Music Assistant, Sonos); others ignore it. Meant for short
+            clips.
+          default: false
+          selector:
+            boolean: {}
+
+    advanced_section:
+      name: Advanced
+      icon: mdi:cog
+      collapsed: true
+      input:
+        volume_backup_helper:
+          name: Volume backup helper (recommended)
+          description: >-
+            An input_text helper (set its maximum length to 255) that stores the
+            original volumes while music plays. If Home Assistant restarts mid
+            playback, the volumes are restored one minute after it comes back up.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_text
+
+        notify_on_failure:
+          name: Notify when a song won't play
+          description: >-
+            Show a notification in Home Assistant when a song doesn't start
+            (for example because the file was moved or deleted). The song is
+            skipped either way.
+          default: true
+          selector:
+            boolean: {}
+
+        debug_logging:
+          name: Debug logging
+          description: Write details of each run to the logbook.
+          default: false
+          selector:
+            boolean: {}
+
+# Keep "single": a second trigger while music is playing is ignored. Don't use
+# "restart" or "queued" — the new run would record the lowered volume as the
+# "original" volume and never put the real one back.
+mode: single
+max_exceeded: silent
+
+triggers:
+  # Your trigger(s), plus a Home Assistant start trigger for the restart restore.
+  - triggers: !input automation_trigger
+  - trigger: homeassistant
+    event: start
+    id: restore_after_restart
+
+actions:
+  - variables:
+      playback_mode: !input playback_mode
+      group_player: !input group_player
+      speakers_input: !input speakers
+      target_volume: !input low_volume
+      fallback_volume: !input fallback_volume
+      playlist_input: !input playlist_media
+      songs_input: !input songs
+      shuffle: !input shuffle
+      fade_in: !input fade_in_seconds
+      fade_out: !input fade_out_seconds
+      max_minutes: !input max_duration_minutes
+      queue_requested: !input use_queue
+      announce: !input use_announce
+      backup_helper: !input volume_backup_helper
+      debug: !input debug_logging
+      notify_on_failure: !input notify_on_failure
+
+  - variables:
+      speakers: >-
+        {% set s = [speakers_input] if speakers_input is string else speakers_input %}
+        {{ s | reject('eq', '') | list }}
+      playback_targets: >-
+        {{ ([group_player] | reject('eq', '') | list) if playback_mode == 'group' else speakers }}
+      volume_targets: "{{ speakers if speakers | count > 0 else playback_targets }}"
+      # The entity whose state tells us whether music is playing.
+      monitor: "{{ playback_targets[0] if playback_targets | count > 0 else '' }}"
+      use_playlist: "{{ playlist_input.media_content_id | default('') != '' }}"
+      # Each list entry is {media: {...}}; a bare media item also works (YAML).
+      songs: >-
+        {% set ns = namespace(out=[]) %}
+        {% set items = songs_input if songs_input is iterable and songs_input is not string and songs_input is not mapping else [] %}
+        {% for s in items %}
+          {% set m = s.media if s is mapping and s.media is defined else s %}
+          {% if m is mapping and m.media_content_id | default('') != '' %}
+            {% set ns.out = ns.out + [m] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      queue: >-
+        {% if use_playlist %}
+          {{ [playlist_input] }}
+        {% elif shuffle and songs | count > 1 %}
+          {% set ns = namespace(left=range(songs | count) | list, out=[]) %}
+          {% for _ in songs %}
+            {% set i = ns.left | random %}
+            {% set ns.out = ns.out + [songs[i]] %}
+            {% set ns.left = ns.left | reject('eq', i) | list %}
+          {% endfor %}
+          {{ ns.out }}
+        {% else %}
+          {{ songs }}
+        {% endif %}
+      # Feature bits from MediaPlayerEntityFeature.
+      monitor_features: "{{ state_attr(monitor, 'supported_features') | int(0) }}"
+      # Home Assistant doesn't allow enqueue and announce in the same call.
+      use_queue: >-
+        {{ queue_requested and not announce and not use_playlist and queue | count > 1
+           and monitor_features | bitwise_and(2097152) > 0 }}
+      shuffle_targets: >-
+        {% set ns = namespace(out=[]) %}
+        {% for p in playback_targets %}
+          {% if state_attr(p, 'supported_features') | int(0) | bitwise_and(32768) > 0 %}
+            {% set ns.out = ns.out + [p] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      # Volumes left behind by a run that a restart interrupted.
+      backup: >-
+        {% set raw = states(backup_helper) if backup_helper else '' %}
+        {{ raw | from_json if raw.startswith('{') else {} }}
+      # Speakers/groups that are off (and can be turned on). Google speakers
+      # hide their volume while off, so these are woken up to read it, and
+      # switched back off at the end.
+      were_off: >-
+        {% set ns = namespace(out=[]) %}
+        {% for p in (volume_targets + playback_targets) | unique %}
+          {% if is_state(p, 'off') and state_attr(p, 'supported_features') | int(0) | bitwise_and(128) > 0 %}
+            {% set ns.out = ns.out + [p] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      deadline: "{{ now().timestamp() + (max_minutes | float) * 60 }}"
+
+  # After a Home Assistant restart: put back volumes from an interrupted run.
+  - if: "{{ trigger.id == 'restore_after_restart' }}"
+    then:
+      - if: "{{ backup | count > 0 }}"
+        then:
+          # Give Cast speakers time to be discovered again.
+          - delay: "00:01:00"
+          - repeat:
+              for_each: "{{ backup | list }}"
+              sequence:
+                - action: media_player.volume_set
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ repeat.item }}"
+                  data:
+                    volume_level: "{{ backup[repeat.item] }}"
+          - action: input_text.set_value
+            continue_on_error: true
+            target:
+              entity_id: "{{ backup_helper }}"
+            data:
+              value: ""
+          - action: logbook.log
+            data:
+              name: Music blueprint
+              message: "Restored volumes after restart: {{ backup }}"
+      - stop: Restart check done
+
+  # Check the setup
+  - if: "{{ playback_targets | count == 0 }}"
+    then:
+      - action: logbook.log
+        data:
+          name: Music blueprint
+          message: >-
+            ERROR: no speakers to play on. In group mode pick a speaker group;
+            in individual mode pick at least one speaker.
+      - stop: No speakers configured
+        error: true
+
+  - if: "{{ queue | count == 0 }}"
+    then:
+      - action: logbook.log
+        data:
+          name: Music blueprint
+          message: "ERROR: no music selected. Pick a playlist or at least one song."
+      - stop: No music configured
+        error: true
+
+  # Wake speakers that are off so they report their real volume. Only the
+  # volume speakers are woken here: waking a Google group as well knocks its
+  # members back to "off". The group itself starts when the music plays.
+  - variables:
+      wake_targets: "{{ were_off | select('in', volume_targets) | list }}"
+  - if: "{{ wake_targets | count > 0 }}"
+    then:
+      - action: media_player.turn_on
+        continue_on_error: true
+        target:
+          entity_id: "{{ wake_targets }}"
+      - wait_template: >-
+          {{ volume_targets | select('is_state', 'off') | list | count == 0 }}
+        timeout: "00:00:15"
+        continue_on_timeout: true
+
+  - variables:
+      original_volumes: >-
+        {% set ns = namespace(d={}) %}
+        {% for p in volume_targets %}
+          {% if p in backup %}
+            {% set ns.d = dict(ns.d, **{p: backup[p] | float}) %}
+          {% elif not is_state(p, ['unavailable', 'unknown']) %}
+            {% set v = state_attr(p, 'volume_level') %}
+            {% if v is none %}{% set v = fallback_volume %}{% endif %}
+            {% set ns.d = dict(ns.d, **{p: v | float | round(2)}) %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.d }}
+
+  - if: "{{ debug }}"
+    then:
+      - action: logbook.log
+        data:
+          name: Music blueprint
+          message: >-
+            Start. Play on: {{ playback_targets | join(', ') }}.
+            Volume speakers: {{ volume_targets | join(', ') }}.
+            Original volumes: {{ original_volumes }}.
+            {{ 'Playlist' if use_playlist else (queue | count) ~ ' song(s)' }},
+            queue mode: {{ use_queue }}, shuffle: {{ shuffle }}.
+
+  # Save the original volumes in case Home Assistant restarts mid playback.
+  # Skipped if they don't fit in an input_text (255 characters).
+  - if: "{{ backup_helper != '' and (original_volumes | to_json | length) <= 255 }}"
+    then:
+      - action: input_text.set_value
+        continue_on_error: true
+        target:
+          entity_id: "{{ backup_helper }}"
+        data:
+          value: "{{ original_volumes | to_json }}"
+
+  - if: "{{ use_playlist and shuffle and shuffle_targets | count > 0 }}"
+    then:
+      - action: media_player.shuffle_set
+        continue_on_error: true
+        target:
+          entity_id: "{{ shuffle_targets }}"
+        data:
+          shuffle: true
+
+  # Lower (or raise) each speaker to the playback volume — or to 0 to fade in.
+  - action: media_player.volume_set
+    continue_on_error: true
+    target:
+      entity_id: "{{ volume_targets }}"
+    data:
+      volume_level: "{{ 0 if fade_in > 0 else target_volume }}"
+
+  # Play. In queue mode the first song starts and the rest are queued behind
+  # it; otherwise each song is played and waited for in turn.
+  - repeat:
+      for_each: "{{ queue[:1] if use_queue else queue }}"
+      sequence:
+        - if: "{{ now().timestamp() < deadline }}"
+          then:
+            - variables:
+                item: "{{ repeat.item }}"
+                was_playing: "{{ is_state(monitor, 'playing') }}"
+                track_before: "{{ state_attr(monitor, 'media_content_id') | default('', true) }}"
+
+            - if: "{{ use_queue }}"
+              then:
+                - action: media_player.play_media
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ playback_targets }}"
+                  data:
+                    media_content_id: "{{ item.media_content_id }}"
+                    media_content_type: "{{ item.media_content_type }}"
+                    enqueue: replace
+                - repeat:
+                    for_each: "{{ queue[1:] }}"
+                    sequence:
+                      - action: media_player.play_media
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ playback_targets }}"
+                        data:
+                          media_content_id: "{{ repeat.item.media_content_id }}"
+                          media_content_type: "{{ repeat.item.media_content_type }}"
+                          enqueue: add
+              else:
+                - action: media_player.play_media
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ playback_targets }}"
+                  data:
+                    media_content_id: "{{ item.media_content_id }}"
+                    media_content_type: "{{ item.media_content_type }}"
+                    announce: "{{ announce }}"
+
+            # If something else was playing, wait for it to be replaced first,
+            # so we don't mistake the old music for ours.
+            - if: "{{ was_playing }}"
+              then:
+                - wait_template: "{{ not is_state(monitor, 'playing') }}"
+                  timeout: "00:00:10"
+                  continue_on_timeout: true
+
+            # Started = playing, and (if something was playing before) the
+            # track has changed, so old music isn't mistaken for this song.
+            - wait_template: >-
+                {{ is_state(monitor, 'playing') and (not was_playing or
+                   (state_attr(monitor, 'media_content_id') | default('', true)) != track_before) }}
+              timeout: "00:00:30"
+              continue_on_timeout: true
+
+            - if: "{{ not wait.completed }}"
+              then:
+                - action: logbook.log
+                  data:
+                    name: Music blueprint
+                    message: >-
+                      {{ monitor }} didn't start playing
+                      {{ item.media_content_id }} within 30 seconds; skipping it.
+                - if: "{{ notify_on_failure }}"
+                  then:
+                    - action: persistent_notification.create
+                      continue_on_error: true
+                      data:
+                        notification_id: >-
+                          music_blueprint_{{ this.entity_id | default('automation') }}_{{ repeat.index }}
+                        title: A song didn't play
+                        message: >-
+                          **{{ this.attributes.friendly_name | default('A music automation') }}**
+                          couldn't play
+                          **{{ item.metadata.title | default(item.media_content_id.split('/') | last) }}**
+                          on {{ monitor }}, so it was skipped. The file may have
+                          been moved or deleted. Check the song in the automation.
+
+                          `{{ item.media_content_id }}`
+              else:
+                # Fade in once, when the first music actually starts.
+                - if: >-
+                    {{ fade_in > 0 and
+                       (state_attr(volume_targets[0], 'volume_level') | float(0)) < target_volume - 0.01 }}
+                  then:
+                    - repeat:
+                        count: 10
+                        sequence:
+                          - delay:
+                              milliseconds: "{{ (fade_in * 100) | int }}"
+                          - action: media_player.volume_set
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ volume_targets }}"
+                            data:
+                              volume_level: "{{ (target_volume * repeat.index / 10) | round(2) }}"
+
+                # Wait until playback has stopped for 10 seconds (short gaps
+                # between playlist tracks don't count), or the time limit.
+                - wait_for_trigger:
+                    - trigger: template
+                      value_template: "{{ states(monitor) not in ['playing', 'buffering'] }}"
+                      for: "00:00:10"
+                  timeout: "{{ [deadline - now().timestamp(), 1] | max | int }}"
+                  continue_on_timeout: true
+
+  # Still playing here means the maximum playback time was reached.
+  - if: "{{ states(monitor) in ['playing', 'buffering'] }}"
+    then:
+      - if: "{{ fade_out > 0 }}"
+        then:
+          - repeat:
+              count: 10
+              sequence:
+                - action: media_player.volume_set
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ volume_targets }}"
+                  data:
+                    volume_level: "{{ (target_volume * (10 - repeat.index) / 10) | round(2) }}"
+                - delay:
+                    milliseconds: "{{ (fade_out * 100) | int }}"
+      - action: media_player.media_stop
+        continue_on_error: true
+        target:
+          entity_id: "{{ playback_targets }}"
+      - delay: "00:00:02"
+
+  # Put every speaker back to its original volume.
+  - repeat:
+      for_each: "{{ original_volumes | list }}"
+      sequence:
+        - action: media_player.volume_set
+          continue_on_error: true
+          target:
+            entity_id: "{{ repeat.item }}"
+          data:
+            volume_level: "{{ original_volumes[repeat.item] }}"
+
+  # Switch speakers that were off before back off.
+  - if: "{{ were_off | count > 0 }}"
+    then:
+      - action: media_player.turn_off
+        continue_on_error: true
+        target:
+          entity_id: "{{ were_off }}"
+
+  - if: "{{ backup_helper != '' }}"
+    then:
+      - action: input_text.set_value
+        continue_on_error: true
+        target:
+          entity_id: "{{ backup_helper }}"
+        data:
+          value: ""
+
+  - if: "{{ debug }}"
+    then:
+      - action: logbook.log
+        data:
+          name: Music blueprint
+          message: "Done. Restored volumes: {{ original_volumes }}"
