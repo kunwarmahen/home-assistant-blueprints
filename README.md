@@ -66,7 +66,7 @@ Say the list is *Song A, Song B* and you want *Evening prayer* to play first:
 
 ### How it works
 
-1. Wakes any speaker that is "off" (Google speakers hide their volume while off), records each speaker's real volume, and saves it to the backup helper if you set one. Unavailable speakers are skipped.
+1. Wakes any of the listed speakers that is "off" (Google speakers hide their volume while off), records each speaker's real volume, and saves it to the backup helper if you set one. Unavailable speakers are skipped. In group mode only the member speakers are woken here, because waking a Google group as well knocks its members back to "off". The group starts when the music plays.
 2. Sets each speaker to the playback volume, or to 0 when fading in.
 3. Plays the playlist or songs, replacing anything already playing.
 4. Treats playback as finished when the player has stopped playing for 10 seconds, so short gaps between tracks don't count. Stops early when the maximum playback time is reached, with an optional fade-out.
