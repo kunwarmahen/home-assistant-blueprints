@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0 — 2026-12-07
+
+### Added
+- **Shared opening song** from an `input_text` helper, played before the songs or playlist.
+- **Volume per speaker**, with the playback volume as the default.
+- **Only on calendar days:** play only when a calendar has a matching event today.
+- **Pre-check:** a set time before a time trigger, check speakers are online and song files exist.
+- **Stopped-early warning** when a song ends well before its length.
+- **Phone notifications** through the Home Assistant app.
+- **Stop button:** an `input_button` that ends the music for good and restores the volumes.
+
 ## 2.0.1 — 2026-12-07
 
 ### Fixed

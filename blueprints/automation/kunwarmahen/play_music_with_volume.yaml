@@ -6,9 +6,11 @@ blueprint:
     (for example a Google Home / Cast group) or on individual speakers. Each
     speaker's volume is set separately, and every speaker goes back to its
     original volume when playback ends. Playback replaces whatever the speakers
-    are already playing. Optional: fade in/out, shuffle, a maximum playback
-    time, and a helper that keeps the original volumes safe across a Home
-    Assistant restart.
+    are already playing. Optional: a shared opening song, per-speaker volumes,
+    fade in/out, shuffle, a maximum playback time, only on days with a
+    matching calendar event, a pre-check before it plays, phone notifications
+    when something goes wrong, and a helper that keeps the original volumes
+    safe across a Home Assistant restart.
   domain: automation
   author: kunwarmahen
   source_url: https://github.com/kunwarmahen/home-assistant-blueprints/blob/main/blueprints/automation/kunwarmahen/play_music_with_volume.yaml
@@ -25,6 +27,39 @@ blueprint:
           description: When should the music play?
           selector:
             trigger: {}
+
+        calendar_entity:
+          name: Only on calendar days (optional)
+          description: >-
+            Only play on days when this calendar has an event whose title
+            contains the text below. Leave empty to play every time the
+            trigger fires. Running the automation by hand always plays.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: calendar
+
+        calendar_keyword:
+          name: Calendar event title contains
+          description: For example "Ekadashi". Not case sensitive. Empty = any event.
+          default: ""
+          selector:
+            text: {}
+
+        precheck_minutes:
+          name: Pre-check before playing
+          description: >-
+            This many minutes before a time trigger fires, check that every
+            speaker is online and every song file still exists, and notify you
+            if not. Only on days it will play. 0 = off. Works with time
+            triggers (a fixed time, optionally on chosen weekdays).
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 180
+              unit_of_measurement: min
 
     speakers_section:
       name: Speakers
@@ -72,13 +107,42 @@ blueprint:
 
         low_volume:
           name: Playback volume
-          description: Volume for each speaker while the music plays.
+          description: >-
+            Volume for each speaker while the music plays, unless it has its own
+            volume below.
           default: 0.35
           selector:
             number:
               min: 0
               max: 1
               step: 0.05
+
+        speaker_volumes:
+          name: Volume per speaker (optional)
+          description: >-
+            Give a speaker its own playback volume. Speakers not listed here
+            use the playback volume above.
+          default: []
+          selector:
+            object:
+              multiple: true
+              label_field: speaker
+              fields:
+                speaker:
+                  label: Speaker
+                  required: true
+                  selector:
+                    entity:
+                      filter:
+                        - domain: media_player
+                volume:
+                  label: Volume
+                  required: true
+                  selector:
+                    number:
+                      min: 0
+                      max: 1
+                      step: 0.01
 
         fallback_volume:
           name: Fallback restore volume
@@ -121,6 +185,29 @@ blueprint:
                   required: true
                   selector:
                     media: {}
+
+        play_opening_song:
+          name: Start with the opening song
+          description: >-
+            Play the shared opening song (from the helper below) before the
+            songs or playlist. Handy when several automations start with the
+            same prayer: change it once in the helper.
+          default: false
+          selector:
+            boolean: {}
+
+        opening_song_helper:
+          name: Opening song helper
+          description: >-
+            An input_text helper holding the opening song's media path, as
+            shown in the media browser, e.g.
+            "local/Music/Prayers/evening_prayer.mp3", or a full
+            "media-source://..." id.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_text
 
         shuffle:
           name: Shuffle
@@ -209,14 +296,39 @@ blueprint:
                 - domain: input_text
 
         notify_on_failure:
-          name: Notify when a song won't play
+          name: Notify when something goes wrong
           description: >-
-            Show a notification in Home Assistant when a song doesn't start
-            (for example because the file was moved or deleted). The song is
-            skipped either way.
+            Notify when a song doesn't start (for example because the file was
+            moved or deleted), when a song stops well before its end, and when
+            the pre-check finds a problem. Songs that fail are skipped either
+            way.
           default: true
           selector:
             boolean: {}
+
+        notify_devices:
+          name: Also notify these phones
+          description: >-
+            Phones with the Home Assistant app that also get the notifications.
+            They always appear in Home Assistant's notifications too.
+          default: []
+          selector:
+            device:
+              multiple: true
+              filter:
+                - integration: mobile_app
+
+        stop_button:
+          name: Stop button (optional)
+          description: >-
+            An input_button helper. Pressing it stops this music for good
+            (not just the current song) and puts the volumes back. One button
+            can serve several automations.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_button
 
         debug_logging:
           name: Debug logging
@@ -231,12 +343,36 @@ blueprint:
 mode: single
 max_exceeded: silent
 
+trigger_variables:
+  main_triggers: !input automation_trigger
+  precheck_minutes: !input precheck_minutes
+
 triggers:
-  # Your trigger(s), plus a Home Assistant start trigger for the restart restore.
+  # Your trigger(s), plus a Home Assistant start trigger for the restart
+  # restore, plus the pre-check: it fires precheck_minutes before each time
+  # trigger, on the weekdays that trigger fires.
   - triggers: !input automation_trigger
   - trigger: homeassistant
     event: start
     id: restore_after_restart
+  - trigger: template
+    id: precheck
+    value_template: >-
+      {% set ns = namespace(hit=false) %}
+      {% set mins = precheck_minutes | int(0) %}
+      {% if mins > 0 %}
+        {% set play = now() + timedelta(minutes=mins) %}
+        {% set trigs = main_triggers if main_triggers is iterable and main_triggers is not mapping and main_triggers is not string else [main_triggers] %}
+        {% for t in trigs if t is mapping and (t.trigger | default(t.platform | default(''))) == 'time' %}
+          {% set ats = [t.at] if t.at is string else (t.at | default([])) %}
+          {% set days = t.weekday | default(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) %}
+          {% set days = [days] if days is string else days %}
+          {% for at in ats if at is string and at[:5] == play.strftime('%H:%M') %}
+            {% if play.strftime('%a') | lower in days %}{% set ns.hit = true %}{% endif %}
+          {% endfor %}
+        {% endfor %}
+      {% endif %}
+      {{ ns.hit }}
 
 actions:
   - variables:
@@ -244,9 +380,12 @@ actions:
       group_player: !input group_player
       speakers_input: !input speakers
       target_volume: !input low_volume
+      speaker_volumes_input: !input speaker_volumes
       fallback_volume: !input fallback_volume
       playlist_input: !input playlist_media
       songs_input: !input songs
+      play_opening: !input play_opening_song
+      opening_helper: !input opening_song_helper
       shuffle: !input shuffle
       fade_in: !input fade_in_seconds
       fade_out: !input fade_out_seconds
@@ -255,7 +394,11 @@ actions:
       announce: !input use_announce
       backup_helper: !input volume_backup_helper
       debug: !input debug_logging
+      stop_button: !input stop_button
       notify_on_failure: !input notify_on_failure
+      notify_devices_input: !input notify_devices
+      calendar_entity: !input calendar_entity
+      calendar_keyword: !input calendar_keyword
 
   - variables:
       speakers: >-
@@ -278,9 +421,23 @@ actions:
           {% endif %}
         {% endfor %}
         {{ ns.out }}
+      # The shared opening song, from the helper (a media path or a full
+      # media-source id). Empty dict when not used.
+      opening_item: >-
+        {% set v = (states(opening_helper) if opening_helper else '') | trim %}
+        {% if not play_opening or v in ['', 'unknown', 'unavailable'] %}
+          {{ {} }}
+        {% else %}
+          {% set id = v if v.startswith('media-source://') else 'media-source://media_source/' ~ (v | regex_replace('^/+', '')) %}
+          {% set ext = (id.split('.') | last | lower) if '.' in id.split('/') | last else '' %}
+          {% set types = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'aac': 'audio/aac', 'flac': 'audio/flac', 'wav': 'audio/wav', 'ogg': 'audio/ogg'} %}
+          {{ {'media_content_id': id, 'media_content_type': types.get(ext, 'music'),
+              'metadata': {'title': id.split('/') | last}} }}
+        {% endif %}
       queue: >-
+        {% set first = [opening_item] if opening_item | count > 0 else [] %}
         {% if use_playlist %}
-          {{ [playlist_input] }}
+          {{ first + [playlist_input] }}
         {% elif shuffle and songs | count > 1 %}
           {% set ns = namespace(left=range(songs | count) | list, out=[]) %}
           {% for _ in songs %}
@@ -288,10 +445,33 @@ actions:
             {% set ns.out = ns.out + [songs[i]] %}
             {% set ns.left = ns.left | reject('eq', i) | list %}
           {% endfor %}
-          {{ ns.out }}
+          {{ first + ns.out }}
         {% else %}
-          {{ songs }}
+          {{ first + songs }}
         {% endif %}
+      # Each speaker's playback volume: its own, or the default.
+      target_volumes: >-
+        {% set ns = namespace(d={}) %}
+        {% for p in volume_targets %}
+          {% set ns.d = dict(ns.d, **{p: target_volume | float}) %}
+        {% endfor %}
+        {% set sv = speaker_volumes_input %}
+        {% set items = sv if sv is iterable and sv is not string and sv is not mapping else [] %}
+        {% for o in items if o is mapping and o.speaker is defined and o.speaker in volume_targets %}
+          {% set ns.d = dict(ns.d, **{o.speaker: o.volume | float(target_volume)}) %}
+        {% endfor %}
+        {{ ns.d }}
+      # notify.mobile_app_<device name> for each chosen phone.
+      phone_services: >-
+        {% set ns = namespace(out=[]) %}
+        {% set devs = [notify_devices_input] if notify_devices_input is string else notify_devices_input %}
+        {% for d in devs | reject('eq', '') %}
+          {% set n = device_attr(d, 'name') %}
+          {% if n %}{% set ns.out = ns.out + ['notify.mobile_app_' ~ (n | slugify)] %}{% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      automation_name: "{{ this.attributes.friendly_name | default('A music automation') }}"
+      manual_run: "{{ (trigger.platform | default(none)) is none and (trigger.id | default('')) == '' }}"
       # Feature bits from MediaPlayerEntityFeature.
       monitor_features: "{{ state_attr(monitor, 'supported_features') | int(0) }}"
       # Home Assistant doesn't allow enqueue and announce in the same call.
@@ -322,6 +502,7 @@ actions:
         {% endfor %}
         {{ ns.out }}
       deadline: "{{ now().timestamp() + (max_minutes | float) * 60 }}"
+      run_started: "{{ now().timestamp() }}"
 
   # After a Home Assistant restart: put back volumes from an interrupted run.
   - if: "{{ trigger.id == 'restore_after_restart' }}"
@@ -350,6 +531,117 @@ actions:
               name: Music blueprint
               message: "Restored volumes after restart: {{ backup }}"
       - stop: Restart check done
+
+  # Only on calendar days: is there a matching event today? (A run started
+  # by hand always plays.)
+  - if: "{{ calendar_entity != '' and not manual_run }}"
+    then:
+      - action: calendar.get_events
+        continue_on_error: true
+        target:
+          entity_id: "{{ calendar_entity }}"
+        data:
+          start_date_time: "{{ today_at('00:00') }}"
+          end_date_time: "{{ today_at('00:00') + timedelta(days=1) }}"
+        response_variable: calendar_today
+      - variables:
+          matching_events: >-
+            {% set events = (calendar_today | default({}))[calendar_entity].events | default([]) %}
+            {% set kw = calendar_keyword | default('') | trim | lower %}
+            {% set ns = namespace(out=[]) %}
+            {% for e in events if kw in (e.summary | default('') | lower) %}
+              {% set ns.out = ns.out + [e.summary] %}
+            {% endfor %}
+            {{ ns.out }}
+      - if: "{{ matching_events | count == 0 }}"
+        then:
+          - stop: No matching calendar event today
+
+  # Pre-check: are the speakers online and do the song files still exist?
+  - if: "{{ trigger.id | default('') == 'precheck' }}"
+    then:
+      - variables:
+          offline: >-
+            {{ (volume_targets + playback_targets) | unique
+               | select('is_state', ['unavailable', 'unknown']) | list }}
+          browse_with: >-
+            {{ ((volume_targets + playback_targets) | unique
+               | reject('is_state', ['unavailable', 'unknown']) | list + [''])[0] }}
+      - if: "{{ offline | count > 0 }}"
+        then:
+          - variables:
+              note_id: "music_blueprint_{{ this.entity_id | default('automation') }}_precheck"
+              note_title: Speakers offline
+              note_message: >-
+                {{ automation_name }} plays in {{ precheck_minutes }} {{ iif(precheck_minutes == 1, 'minute', 'minutes') }},
+                but these speakers are offline: {{ offline | join(', ') }}.
+          - action: persistent_notification.create
+            continue_on_error: true
+            data:
+              notification_id: "{{ note_id }}"
+              title: "{{ note_title }}"
+              message: "{{ note_message }}"
+          - repeat:
+              for_each: "{{ phone_services }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: "{{ note_title }}"
+                    message: "{{ note_message }}"
+      # Each local song: list its folder and look for the file. Other kinds
+      # of media (DLNA, streaming) can't be checked this way and are skipped.
+      - if: "{{ browse_with != '' }}"
+        then:
+          - repeat:
+              for_each: >-
+                {{ queue | selectattr('media_content_id', 'search', '^media-source://media_source/') | list }}
+              sequence:
+                - variables:
+                    song_id: "{{ repeat.item.media_content_id }}"
+                - action: media_player.browse_media
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ browse_with }}"
+                  data:
+                    media_content_id: "{{ song_id.rsplit('/', 1)[0] }}"
+                    media_content_type: music
+                  response_variable: folder
+                - variables:
+                    found: >-
+                      {{ song_id in ((folder | default({}))[browse_with].children | default([])
+                         | map(attribute='media_content_id') | list) }}
+                - if: "{{ not found }}"
+                  then:
+                    - variables:
+                        note_title: A song is missing
+                        note_message: >-
+                          {{ automation_name }} plays in {{ precheck_minutes }}
+                          {{ iif(precheck_minutes == 1, 'minute', 'minutes') }}, but this song can't be found:
+                          {{ (repeat.item.metadata | default({})).title | default(song_id.split('/') | last) }}.
+                          It may have been moved or deleted.
+                    - action: persistent_notification.create
+                      continue_on_error: true
+                      data:
+                        notification_id: >-
+                          music_blueprint_{{ this.entity_id | default('automation') }}_missing_{{ repeat.index }}
+                        title: "{{ note_title }}"
+                        message: "{{ note_message }}\n\n`{{ song_id }}`"
+                    - repeat:
+                        for_each: "{{ phone_services }}"
+                        sequence:
+                          - action: "{{ repeat.item }}"
+                            continue_on_error: true
+                            data:
+                              title: "{{ note_title }}"
+                              message: "{{ note_message }}"
+      - if: "{{ debug }}"
+        then:
+          - action: logbook.log
+            data:
+              name: Music blueprint
+              message: "Pre-check done. Offline: {{ offline }}."
+      - stop: Pre-check done
 
   # Check the setup
   - if: "{{ playback_targets | count == 0 }}"
@@ -461,20 +753,25 @@ actions:
         data:
           shuffle: true
 
-  # Lower (or raise) each speaker to the playback volume — or to 0 to fade in.
-  - action: media_player.volume_set
-    continue_on_error: true
-    target:
-      entity_id: "{{ volume_targets }}"
-    data:
-      volume_level: "{{ 0 if fade_in > 0 else target_volume }}"
+  # Set each speaker to its playback volume, or to 0 to fade in.
+  - repeat:
+      for_each: "{{ target_volumes | list }}"
+      sequence:
+        - action: media_player.volume_set
+          continue_on_error: true
+          target:
+            entity_id: "{{ repeat.item }}"
+          data:
+            volume_level: "{{ 0 if fade_in > 0 else target_volumes[repeat.item] }}"
 
   # Play. In queue mode the first song starts and the rest are queued behind
   # it; otherwise each song is played and waited for in turn.
   - repeat:
       for_each: "{{ queue[:1] if use_queue else queue }}"
       sequence:
-        - if: "{{ now().timestamp() < deadline }}"
+        - if: >-
+            {{ now().timestamp() < deadline and not (stop_button != ''
+               and as_timestamp(states(stop_button), 0) > run_started) }}
           then:
             - variables:
                 item: "{{ repeat.item }}"
@@ -547,39 +844,103 @@ actions:
                         message: >-
                           **{{ this.attributes.friendly_name | default('A music automation') }}**
                           couldn't play
-                          **{{ item.metadata.title | default(item.media_content_id.split('/') | last) }}**
+                          **{{ (item.metadata | default({})).title | default(item.media_content_id.split('/') | last) }}**
                           on {{ monitor }}, so it was skipped. The file may have
                           been moved or deleted. Check the song in the automation.
 
                           `{{ item.media_content_id }}`
+                    - repeat:
+                        for_each: "{{ phone_services }}"
+                        sequence:
+                          - action: "{{ repeat.item }}"
+                            continue_on_error: true
+                            data:
+                              title: A song didn't play
+                              message: >-
+                                {{ automation_name }} couldn't play
+                                {{ (item.metadata | default({})).title | default(item.media_content_id.split('/') | last) }},
+                                so it was skipped. The file may have been moved or deleted.
               else:
                 # Fade in once, when the first music actually starts.
+                - variables:
+                    started_at: "{{ now().timestamp() }}"
+                    first_target: "{{ target_volumes | list | first }}"
                 - if: >-
                     {{ fade_in > 0 and
-                       (state_attr(volume_targets[0], 'volume_level') | float(0)) < target_volume - 0.01 }}
+                       (state_attr(first_target, 'volume_level') | float(0)) < target_volumes[first_target] - 0.01 }}
                   then:
                     - repeat:
                         count: 10
                         sequence:
                           - delay:
                               milliseconds: "{{ (fade_in * 100) | int }}"
-                          - action: media_player.volume_set
-                            continue_on_error: true
-                            target:
-                              entity_id: "{{ volume_targets }}"
-                            data:
-                              volume_level: "{{ (target_volume * repeat.index / 10) | round(2) }}"
+                          - variables:
+                              step: "{{ repeat.index }}"
+                          - repeat:
+                              for_each: "{{ target_volumes | list }}"
+                              sequence:
+                                - action: media_player.volume_set
+                                  continue_on_error: true
+                                  target:
+                                    entity_id: "{{ repeat.item }}"
+                                  data:
+                                    volume_level: "{{ (target_volumes[repeat.item] * step / 10) | round(2) }}"
 
                 # Wait until playback has stopped for 10 seconds (short gaps
                 # between playlist tracks don't count), or the time limit.
                 - wait_for_trigger:
                     - trigger: template
+                      id: ended
                       value_template: "{{ states(monitor) not in ['playing', 'buffering'] }}"
                       for: "00:00:10"
+                    - trigger: template
+                      id: stop_pressed
+                      value_template: >-
+                        {{ stop_button != '' and as_timestamp(states(stop_button), 0) > run_started }}
                   timeout: "{{ [deadline - now().timestamp(), 1] | max | int }}"
                   continue_on_timeout: true
 
-  # Still playing here means the maximum playback time was reached.
+                # Stopped well before its end? (Songs played one at a time
+                # only; the player must report the song's length.)
+                - variables:
+                    song_length: "{{ state_attr(monitor, 'media_duration') | float(0) }}"
+                    played: "{{ (now().timestamp() - started_at - 10) | round(0) }}"
+                - if: >-
+                    {{ notify_on_failure and not use_queue and wait.trigger is not none
+                       and wait.trigger.id == 'ended'
+                       and song_length > 0
+                       and played < song_length - ([4, song_length * 0.03] | max) }}
+                  then:
+                    - variables:
+                        note_title: A song stopped early
+                        note_message: >-
+                          {{ automation_name }}:
+                          {{ (item.metadata | default({})).title | default(item.media_content_id.split('/') | last) }}
+                          stopped after {{ played | int }} of {{ song_length | round(0) | int }} seconds.
+                          If nobody stopped it, the file may be damaged or in a
+                          format the speaker can't fully play.
+                    - action: logbook.log
+                      data:
+                        name: Music blueprint
+                        message: "{{ note_message }}"
+                    - action: persistent_notification.create
+                      continue_on_error: true
+                      data:
+                        notification_id: >-
+                          music_blueprint_{{ this.entity_id | default('automation') }}_early_{{ repeat.index }}
+                        title: "{{ note_title }}"
+                        message: "{{ note_message }}"
+                    - repeat:
+                        for_each: "{{ phone_services }}"
+                        sequence:
+                          - action: "{{ repeat.item }}"
+                            continue_on_error: true
+                            data:
+                              title: "{{ note_title }}"
+                              message: "{{ note_message }}"
+
+  # Still playing here means the maximum playback time was reached, or the
+  # stop button was pressed.
   - if: "{{ states(monitor) in ['playing', 'buffering'] }}"
     then:
       - if: "{{ fade_out > 0 }}"
@@ -587,12 +948,17 @@ actions:
           - repeat:
               count: 10
               sequence:
-                - action: media_player.volume_set
-                  continue_on_error: true
-                  target:
-                    entity_id: "{{ volume_targets }}"
-                  data:
-                    volume_level: "{{ (target_volume * (10 - repeat.index) / 10) | round(2) }}"
+                - variables:
+                    step: "{{ repeat.index }}"
+                - repeat:
+                    for_each: "{{ target_volumes | list }}"
+                    sequence:
+                      - action: media_player.volume_set
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ repeat.item }}"
+                        data:
+                          volume_level: "{{ (target_volumes[repeat.item] * (10 - step) / 10) | round(2) }}"
                 - delay:
                     milliseconds: "{{ (fade_out * 100) | int }}"
       - action: media_player.media_stop
