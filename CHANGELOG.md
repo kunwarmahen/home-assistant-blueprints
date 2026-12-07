@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 — 2026-12-07
+
+### Fixed
+- Music playing on the speakers through a different group now stops first. Before, a Google speaker already playing in another group (e.g. "Downstairs Living") stayed in that group. The new music then played only on the speakers that were free.
+
 ## 2.0.0 — 2026-11-30
 
 Breaking: the inputs changed, so automations made from 1.x need to be set up again.

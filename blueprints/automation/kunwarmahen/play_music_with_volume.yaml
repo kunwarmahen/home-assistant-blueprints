@@ -425,6 +425,33 @@ actions:
         data:
           value: "{{ original_volumes | to_json }}"
 
+  # This music replaces whatever is playing. A Google speaker that is already
+  # playing in another group stays in that group when we cast to ours, so
+  # stop it first. For a speaker playing as part of a group, Home Assistant
+  # sends the stop to that group.
+  - variables:
+      busy_targets: >-
+        {{ (volume_targets + playback_targets) | unique
+           | select('is_state', ['playing', 'paused', 'buffering']) | list }}
+  - if: "{{ busy_targets | count > 0 }}"
+    then:
+      - if: "{{ debug }}"
+        then:
+          - action: logbook.log
+            data:
+              name: Music blueprint
+              message: "Stopping what was already playing on: {{ busy_targets | join(', ') }}."
+      - action: media_player.media_stop
+        continue_on_error: true
+        target:
+          entity_id: "{{ busy_targets }}"
+      - wait_template: >-
+          {{ busy_targets | select('is_state', ['playing', 'buffering']) | list | count == 0 }}
+        timeout: "00:00:10"
+        continue_on_timeout: true
+      # Give the speakers a moment to leave the other group.
+      - delay: "00:00:02"
+
   - if: "{{ use_playlist and shuffle and shuffle_targets | count > 0 }}"
     then:
       - action: media_player.shuffle_set
