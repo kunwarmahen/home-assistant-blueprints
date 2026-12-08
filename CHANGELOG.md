@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `tools/song_lists_dashboard.py`: shows the song lists of your music automations on a dashboard, sorted by schedule, with calendar-day automations by their next date.
+- README: recipe for special-day music that plays right after the daily music.
+
 ## 2.1.0 — 2026-12-07
 
 ### Added

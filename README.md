@@ -12,7 +12,7 @@ Plays a playlist or a list of songs, in the order you arrange them, at a set vol
 - 🎚️ **Per-speaker volume.** Each speaker plays at the playback volume (default 0.35) or at its own volume if you give it one, and is restored to its *own* original volume afterwards, including the speakers inside a group.
 - 🎶 **Playlist or songs.** Pick a playlist, or build a song list as long as you like. Drag songs into the order you want, or shuffle them.
 - 🪔 **Shared opening song.** Several automations can start with the same song, set once in a text helper. Change it there and every automation follows.
-- 📅 **Only on calendar days.** Play only when a calendar has an event whose title contains a word, e.g. "Ekadashi". Pair it with a daily time trigger for special-day music, or start it when another music automation finishes (a state trigger on that automation's `current` attribute going from 1 to 0) to play right after it.
+- 📅 **Only on calendar days.** Play only when a calendar has an event whose title contains a word, e.g. "Ekadashi". Pair it with a daily time trigger for special-day music, or start it when another music automation finishes, to play right after it ([recipe](#special-day-music-after-the-daily-music)).
 - 🌅 **Fade in**, and a **maximum playback time** with an optional **fade out**.
 - 📋 **Queue mode.** On players that support queueing (Music Assistant, Sonos, ...), all songs are queued at once for gapless playback. Other players, including Google Cast, play them one after another.
 - 🛟 **Restart-safe.** With the optional backup helper, volumes are restored even if Home Assistant restarts mid playback.
@@ -77,6 +77,49 @@ Say the list is *Song A, Song B* and you want *Evening prayer* to play first:
 2. Pick *evening_prayer.mp3*. It's added at the bottom.
 3. Drag it by its handle to the top: *Evening prayer, Song A, Song B*.
 4. Save.
+
+#### Special-day music after the daily music
+
+To play extra music on certain days (e.g. Ekadashi) right after your daily automation finishes:
+
+1. Add the special days to a calendar, e.g. a **Local Calendar** with an all-day event titled "Ekadashi" on each date.
+2. Create a second automation from this blueprint with the special-day songs, the same speakers, and:
+   - **Trigger:** a state trigger on the daily automation(s), as below.
+   - **Only on calendar days:** your calendar. **Calendar event title contains:** `Ekadashi`.
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id:
+      - automation.evening_prayer_monday
+      - automation.evening_prayer_tuesday
+    attribute: current   # number of runs in progress
+    from: 1
+    to: 0                # the run just finished
+```
+
+On other days the automation stops at the calendar check without touching the speakers. If two calendar-day automations can match on the same day, they'll fight over the speakers, so keep their events on different days. Pressing the stop button during the daily music also counts as "finished", so the special-day music then starts; press it again to end that too.
+
+### Song lists on a dashboard
+
+Home Assistant can't show an automation's song list on a dashboard by itself. [`tools/song_lists_dashboard.py`](tools/song_lists_dashboard.py) adds two sections to a dashboard, listing the songs of every automation made from this blueprint in playing order:
+
+- **Scheduled music:** automations with a time trigger, sorted by day and time.
+- **Calendar days:** automations that only play on calendar days, soonest first, with the date of each one's next event.
+
+Each card marks automations that are switched off. The opening-song line follows its helper by itself; for everything else, run the script again after changing a song list. It replaces only the sections it added before.
+
+```bash
+pip install websockets
+python3 tools/song_lists_dashboard.py \
+  --url http://homeassistant.local:8123 \
+  --dashboard dashboard-music \
+  --category Prayers    # optional: only automations in this category
+```
+
+- The token comes from `$HA_TOKEN` or `~/.ha_token`. Create one under your **profile → Security → Long-lived access tokens**.
+- `--dashboard` is the part of the dashboard's address after the host. The dashboard must already exist and use the **sections** view type.
+- Add `--dry-run` to see the cards without changing anything. Run with `--help` for all options.
 
 ### How it works
 
