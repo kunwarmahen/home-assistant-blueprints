@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 — 2026-12-08
 
 ### Added
+- `music_blueprint_finished` event, sent when the music has finished and the volumes are restored, with the automation's entity id and whether the stop button ended it. Use it to play more music right after (see the README recipe).
 - `tools/song_lists_dashboard.py`: shows the song lists of your music automations on a dashboard, sorted by schedule, with calendar-day automations by their next date.
-- README: recipe for special-day music that plays right after the daily music.
+- README: recipe for special-day music that plays right after the daily music. It used a state trigger on the daily automation; that also fired after each pre-check, so the recipe now uses the event.
 
 ## 2.1.0 — 2026-12-07
 

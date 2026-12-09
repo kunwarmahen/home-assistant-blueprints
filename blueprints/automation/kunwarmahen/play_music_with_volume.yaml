@@ -995,6 +995,14 @@ actions:
         data:
           value: ""
 
+  # Tell other automations the music has finished, e.g. to play more music
+  # right after it. Only sent after music played: pre-checks and runs skipped
+  # by the calendar stop earlier. stop_pressed says the stop button ended it.
+  - event: music_blueprint_finished
+    event_data:
+      automation: "{{ this.entity_id | default('') }}"
+      stop_pressed: "{{ stop_button != '' and as_timestamp(states(stop_button), 0) > run_started }}"
+
   - if: "{{ debug }}"
     then:
       - action: logbook.log

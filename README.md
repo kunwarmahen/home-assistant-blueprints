@@ -84,21 +84,26 @@ To play extra music on certain days (e.g. Ekadashi) right after your daily autom
 
 1. Add the special days to a calendar, e.g. a **Local Calendar** with an all-day event titled "Ekadashi" on each date.
 2. Create a second automation from this blueprint with the special-day songs, the same speakers, and:
-   - **Trigger:** a state trigger on the daily automation(s), as below.
+   - **Trigger:** the `music_blueprint_finished` event from each daily automation, as below.
    - **Only on calendar days:** your calendar. **Calendar event title contains:** `Ekadashi`.
 
 ```yaml
 triggers:
-  - trigger: state
-    entity_id:
-      - automation.evening_prayer_monday
-      - automation.evening_prayer_tuesday
-    attribute: current   # number of runs in progress
-    from: 1
-    to: 0                # the run just finished
+  - trigger: event
+    event_type: music_blueprint_finished
+    event_data:
+      automation: automation.evening_prayer_monday
+      stop_pressed: false   # leave out to also play after the stop button
+  - trigger: event
+    event_type: music_blueprint_finished
+    event_data:
+      automation: automation.evening_prayer_tuesday
+      stop_pressed: false
 ```
 
-On other days the automation stops at the calendar check without touching the speakers. If two calendar-day automations can match on the same day, they'll fight over the speakers, so keep their events on different days. Pressing the stop button during the daily music also counts as "finished", so the special-day music then starts; press it again to end that too.
+Every automation made from this blueprint sends `music_blueprint_finished` once its music has finished and the volumes are back, with `automation` (its entity id) and `stop_pressed` (`true` if the stop button ended it). It isn't sent for pre-checks or for runs skipped by the calendar. Don't trigger on the automation's state instead: a pre-check is a short run too, so the special-day music would start before the daily music.
+
+On other days the special-day automation stops at the calendar check without touching the speakers. If two calendar-day automations can match on the same day, they'll fight over the speakers, so keep their events on different days.
 
 ### Song lists on a dashboard
 
